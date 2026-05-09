@@ -266,6 +266,9 @@ public class BlastMeNeoClientDLRSubmitter implements Runnable {
                     for (Entry<String, SmppServerSession> entry : BlastMeNeoSMPPServer.mapSession.entrySet()) {
                         if (entry.getKey().startsWith(theSysId)) {
                             theSession = entry.getValue();
+                            if (theSession.isBound()) {
+                                break;
+                            }
                         }
                     }
                 }

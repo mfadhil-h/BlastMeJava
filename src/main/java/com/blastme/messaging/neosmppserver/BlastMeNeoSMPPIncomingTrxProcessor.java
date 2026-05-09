@@ -156,6 +156,10 @@ class BlastmeNeoSMPPIncomingTrxProcessor implements Runnable {
         boolean isValid = false;
 
         String senderIdId = clientSenderId.trim() + "-" + clientId.trim();
+        LoggingPooler.doLog(logger, "INFO", "BlastMeNeoSMPPIncomingTrxProcessor",
+                "doProcessTheSMS", false, false, true, messageId,
+                "finding senderIdId: " + senderIdId + ".",
+                null);
 
         if (SenderIdSMSPooler.jsonSenderIdSMSProperty.has(senderIdId)) {
             isValid = true;

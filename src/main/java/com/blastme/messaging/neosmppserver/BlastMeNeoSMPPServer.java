@@ -113,14 +113,16 @@ public class BlastMeNeoSMPPServer {
 
     private static SslConfiguration getSslConfig() {
         SslConfiguration sslConfig = new SslConfiguration();
-        sslConfig.setKeyStorePath(Configuration.getPkcs12());
-        sslConfig.setKeyStoreType("PKCS12");
-        sslConfig.setKeyStorePassword(Configuration.getSslPass());
-        sslConfig.setKeyManagerPassword(Configuration.getSslPass());
-        sslConfig.setTrustStorePath(Configuration.getJks());
-        sslConfig.setTrustStorePassword(Configuration.getSslPass());
-        sslConfig.setValidateCerts(true);
-        sslConfig.setValidatePeerCerts(true);
+        sslConfig.setKeyStorePath("/pintar/ssl/sipintar.co.id.jks");
+        sslConfig.setKeyStorePassword("Eliandri3");
+        sslConfig.setKeyStoreType("JKS");
+
+//        sslConfig.setKeyManagerPassword(Configuration.getSslPass());
+        sslConfig.setTrustStorePath("/pintar/ssl/sipintar-truststore.jks");
+        sslConfig.setTrustStorePassword("Eliandri3");
+        sslConfig.setTrustStoreType("JKS");
+//        sslConfig.setValidateCerts(true);
+//        sslConfig.setValidatePeerCerts(true);
         return sslConfig;
     }
 
