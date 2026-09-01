@@ -27,8 +27,8 @@ import java.util.concurrent.TimeUnit;
 public class BlastMeNeoSMPPServer {
     private static Logger logger;
 
-//    private final static int smppPort = 2775; // NON-TLS PORT
-    private final static int smppPort = 2776; // TLS PORT
+    private final static boolean TLS_MODE = Boolean.parseBoolean(System.getProperty("smpp.tls", "false"));
+    private final static int smppPort = TLS_MODE ? 2776 : 2775;
     private final static int smppMaxConnection = 500;
     private final static int smppRequestExpiryTimeout = 30000;
     private final static int smppWindowMonitorInterval = 15000;
@@ -92,19 +92,23 @@ public class BlastMeNeoSMPPServer {
             configuration.setDefaultSessionCountersEnabled(true);
             configuration.setJmxEnabled(true);
 
-            // Enable smpp configuration for SSL configuration
-            SslConfiguration sslConfig = getSslConfig();
-            configuration.setSslConfiguration(sslConfig);
-            configuration.setUseSsl(true);
+            // Enable smpp configuration for SSL configuration, TLS mode only
+            SslConfiguration sslConfig = null;
+            if (TLS_MODE) {
+                sslConfig = getSslConfig();
+                configuration.setSslConfiguration(sslConfig);
+                configuration.setUseSsl(true);
+            }
 
             DefaultSmppServer smppServer = new DefaultSmppServer(configuration, new NeoSmppServerHandler(), executor);
 
             System.out.println("Starting NEO SMPP server...");
             smppServer.start();
-//            System.out.println("NEO SMPP server is started");
-            System.out.println("NEO SMPP TLS server is started");
-            System.out.println("SSL/TLS Configuration - KeyStorePath: " + sslConfig.getKeyStorePath());
-            System.out.println("smppServer Configuration: " + smppServer.getConfiguration().getSslConfiguration().toString());
+            System.out.println("NEO SMPP " + (TLS_MODE ? "TLS" : "nonTLS") + " server is started on port " + smppPort);
+            if (TLS_MODE) {
+                System.out.println("SSL/TLS Configuration - KeyStorePath: " + sslConfig.getKeyStorePath());
+                System.out.println("smppServer Configuration: " + smppServer.getConfiguration().getSslConfiguration().toString());
+            }
         } catch (SmppChannelException e) {
             e.printStackTrace();
             System.exit(-1);

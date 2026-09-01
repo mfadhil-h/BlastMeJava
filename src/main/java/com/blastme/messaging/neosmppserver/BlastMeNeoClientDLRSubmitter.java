@@ -28,11 +28,8 @@ import java.util.concurrent.ThreadPoolExecutor;
 
 public class BlastMeNeoClientDLRSubmitter implements Runnable {
     private Logger logger;
-    // NON TLS ONLY
-//    private static final String DLRQUEUE = "SMPP_DLR";
-//    private static final String DLRQUEUETLS = "SMPP_DLR_TLS";
-    // TLS ONLY
-    private static final String DLRQUEUE = "SMPP_DLR_TLS";
+    private static final boolean TLS_MODE = Boolean.parseBoolean(System.getProperty("smpp.tls", "false"));
+    private static final String DLRQUEUE = TLS_MODE ? "SMPP_DLR_TLS" : "SMPP_DLR";
 
     private static final int clientDlrTPS = 100;
 
@@ -273,9 +270,7 @@ public class BlastMeNeoClientDLRSubmitter implements Runnable {
                     }
                 }
 
-                boolean isTLS = userApiSMPPSMSPooler.getIsTLSUser(theSysId);
-
-                if (theSession != null && isTLS) {
+                if (theSession != null) {
                     LoggingPooler.doLog(logger, "DEBUG", "BlastMeNeoClientDLRSubmitter", "proccessClientDLR", false, false, true, messageId,
                             "Preparing session: " + theSession.getConfiguration().getName() + ". isBound: " + theSession.isBound(), null);
 
@@ -428,23 +423,6 @@ public class BlastMeNeoClientDLRSubmitter implements Runnable {
                 } else {
                     LoggingPooler.doLog(logger, "DEBUG", "BlastMeNeoClientDLRSubmitter", "proccessClientDLR", false, false, true, messageId,
                             "CAN NOT FIND MATCHING SESSIONID FOR THE DLR. IGNORE THE DLR LATEST CHECKPOINT.", null);
-                    // THIS BELOW ACTIVE WHEN NON TLS ONLY
-//                    if (isTLS) {
-//                        LoggingPooler.doLog(logger, "DEBUG", "BlastMeNeoClientDLRSubmitter", "proccessClientDLR", false, false, true, messageId,
-//                                "User using TLS Continuing DLR to SMPP TLS.", null);
-//                    } else {
-//                        LoggingPooler.doLog(logger, "DEBUG", "BlastMeNeoClientDLRSubmitter", "proccessClientDLR", false, false, true, messageId,
-//                                "CAN NOT FIND MATCHING SESSIONID FOR THE DLR. Continue to SMPP TLS.", null);
-//                    }
-//                    Channel channel = rabbitMqPooler.getChannel(connection);
-//                    channel.queueDeclare(DLRQUEUETLS, true, false, false, null);
-//                    channel.basicPublish("", DLRQUEUETLS, MessageProperties.PERSISTENT_TEXT_PLAIN,
-//                            queueMessage.getBytes());
-//                    LoggingPooler.doLog(logger, "DEBUG", "BlastMeNeoSMPPIncomingTrxProcessor",
-//                            "processClientDLR", false, false, true, messageId,
-//                            "queueMessage: " + queueMessage + " Re-Published to "+DLRQUEUETLS+" Successfully!", null);
-//
-//                    channel.close();
                 }
             } catch (Exception e) {
                 LoggingPooler.doLog(logger, "INFO", "BlastMeNeoClientDLRSubmitter", "processDlrQueue", true, false, true, "",
