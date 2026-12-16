@@ -28,11 +28,8 @@ import java.util.concurrent.ThreadPoolExecutor;
 
 public class BlastMeNeoClientDLRSubmitter implements Runnable {
     private Logger logger;
-    // NON TLS ONLY
-//    private static final String DLRQUEUE = "SMPP_DLR";
-//    private static final String DLRQUEUETLS = "SMPP_DLR_TLS";
-    // TLS ONLY
-    private static final String DLRQUEUE = "SMPP_DLR_TLS";
+    // Follows the server mode (-Dneo.tls): TLS server consumes SMPP_DLR_TLS, non-TLS server consumes SMPP_DLR
+    private static final String DLRQUEUE = BlastMeNeoSMPPServer.IS_TLS ? "SMPP_DLR_TLS" : "SMPP_DLR";
 
     private static final int clientDlrTPS = 100;
 
@@ -255,27 +252,43 @@ public class BlastMeNeoClientDLRSubmitter implements Runnable {
                 LoggingPooler.doLog(logger, "DEBUG", "BlastMeNeoClientDLRSubmitter", "proccessClientDLR", false, false, true, messageId,
                         "messageId: " + messageId + ", theSMS: " + theSMS, null);
 
-                // Get the SMPPSession
+                // sysSessionId from the queue is usually empty, fall back to the session saved in trxdata at submit time
+                if (sysSessionId.trim().isEmpty() && redisVal != null && !redisVal.trim().isEmpty()) {
+                    try {
+                        sysSessionId = new JSONObject(redisVal).optString("sysSessionId", "");
+                    } catch (Exception e) {
+                        LoggingPooler.doLog(logger, "DEBUG", "BlastMeNeoClientDLRSubmitter", "proccessClientDLR", false, false, true, messageId,
+                                "Failed to read sysSessionId from trxdata.", null);
+                    }
+                }
+
+                // Get the SMPPSession - never use a session that is not bound
                 SmppServerSession theSession = null;
 
-                // get multi session but will anomaly DLR send different connection if there multi connection same system id
-                if (BlastMeNeoSMPPServer.mapSession.containsKey(sysSessionId)) {
-                    theSession = BlastMeNeoSMPPServer.mapSession.get(sysSessionId);
+                // 1. The session that submitted the message, if still bound
+                SmppServerSession originSession = sysSessionId.trim().isEmpty() ? null : BlastMeNeoSMPPServer.mapSession.get(sysSessionId.trim());
+                if (originSession != null && originSession.isBound()) {
+                    theSession = originSession;
                 } else {
-                    // Cari mapSession dengan sysSessionId starts with systemId
+                    // 2. Any other bound session of the same systemId (blastmeSessionId = systemId + "-" + uniqueId)
+                    String sessionPrefix = theSysId + "-";
                     for (Entry<String, SmppServerSession> entry : BlastMeNeoSMPPServer.mapSession.entrySet()) {
-                        if (entry.getKey().startsWith(theSysId)) {
+                        if (entry.getKey().startsWith(sessionPrefix) && entry.getValue().isBound()) {
                             theSession = entry.getValue();
-                            if (theSession.isBound()) {
-                                break;
-                            }
+                            break;
                         }
                     }
                 }
 
+                if (theSession == null) {
+                    LoggingPooler.doLog(logger, "DEBUG", "BlastMeNeoClientDLRSubmitter", "proccessClientDLR", false, false, true, messageId,
+                            "NO BOUND SESSION for sysId: " + theSysId + ", sysSessionId: " + sysSessionId, null);
+                }
+
                 boolean isTLS = userApiSMPPSMSPooler.getIsTLSUser(theSysId);
 
-                if (theSession != null && isTLS) {
+                // Only deliver DLRs of users that belong to this server type (TLS user on TLS server, non-TLS user on non-TLS server)
+                if (theSession != null && isTLS == BlastMeNeoSMPPServer.IS_TLS) {
                     LoggingPooler.doLog(logger, "DEBUG", "BlastMeNeoClientDLRSubmitter", "proccessClientDLR", false, false, true, messageId,
                             "Preparing session: " + theSession.getConfiguration().getName() + ". isBound: " + theSession.isBound(), null);
 
@@ -427,7 +440,8 @@ public class BlastMeNeoClientDLRSubmitter implements Runnable {
                     }
                 } else {
                     LoggingPooler.doLog(logger, "DEBUG", "BlastMeNeoClientDLRSubmitter", "proccessClientDLR", false, false, true, messageId,
-                            "CAN NOT FIND MATCHING SESSIONID FOR THE DLR. IGNORE THE DLR LATEST CHECKPOINT.", null);
+                            "CAN NOT DELIVER THE DLR - sysId: " + theSysId + ", isTLS user: " + isTLS + ", TLS server: " + BlastMeNeoSMPPServer.IS_TLS +
+                                    ", session found: " + (theSession != null) + ". IGNORE THE DLR LATEST CHECKPOINT.", null);
                     // THIS BELOW ACTIVE WHEN NON TLS ONLY
 //                    if (isTLS) {
 //                        LoggingPooler.doLog(logger, "DEBUG", "BlastMeNeoClientDLRSubmitter", "proccessClientDLR", false, false, true, messageId,

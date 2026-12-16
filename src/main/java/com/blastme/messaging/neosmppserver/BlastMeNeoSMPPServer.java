@@ -17,8 +17,9 @@ import org.json.JSONObject;
 
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
-import java.util.HashMap;
+import java.util.Map;
 import java.util.TimeZone;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -27,8 +28,12 @@ import java.util.concurrent.TimeUnit;
 public class BlastMeNeoSMPPServer {
     private static Logger logger;
 
-//    private final static int smppPort = 2775; // NON-TLS PORT
-    private final static int smppPort = 2776; // TLS PORT
+    // Server mode is chosen at start-up, so one jar serves both ports:
+    //   non-TLS: java -Dneo.tls=false -cp BlastMe.jar ...BlastMeNeoSMPPServer  -> port 2775, DLR queue SMPP_DLR
+    //   TLS    : java -Dneo.tls=true  -cp BlastMe.jar ...BlastMeNeoSMPPServer  -> port 2776, DLR queue SMPP_DLR_TLS
+    // -Dneo.tls is required: a missing or invalid value stops the server instead of silently picking a mode.
+    static final boolean IS_TLS = readTlsMode();
+    private final static int smppPort = IS_TLS ? 2776 : 2775;
     private final static int smppMaxConnection = 500;
     private final static int smppRequestExpiryTimeout = 30000;
     private final static int smppWindowMonitorInterval = 15000;
@@ -36,7 +41,38 @@ public class BlastMeNeoSMPPServer {
 
     private static RedisPooler redisPooler;
 
-    static HashMap<String, SmppServerSession> mapSession = new HashMap<String, SmppServerSession>();
+    // Written by netty threads (bind/close) and read by DLR threads, so it must be thread-safe
+    static Map<String, SmppServerSession> mapSession = new ConcurrentHashMap<String, SmppServerSession>();
+
+    private static boolean readTlsMode() {
+        String value = System.getProperty("neo.tls");
+        if ("true".equalsIgnoreCase(value)) {
+            return true;
+        }
+        if ("false".equalsIgnoreCase(value)) {
+            return false;
+        }
+        // No -Dneo.tls: fall back to the jar file name used by the current supervisor configs
+        // (BlastMe-3.14-TLS.jar -> TLS, BlastMe-3.14.jar -> non-TLS), so the jar can be swapped in place.
+        if (value == null) {
+            try {
+                String jarName = new java.io.File(BlastMeNeoSMPPServer.class.getProtectionDomain().getCodeSource().getLocation().toURI()).getName();
+                if (jarName.endsWith("-TLS.jar")) {
+                    System.out.println("No -Dneo.tls, jar " + jarName + " -> TLS mode");
+                    return true;
+                }
+                if (jarName.endsWith(".jar")) {
+                    System.out.println("No -Dneo.tls, jar " + jarName + " -> NON-TLS mode");
+                    return false;
+                }
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+        }
+        System.err.println("Missing or invalid -Dneo.tls (got: " + value + "). Start with -Dneo.tls=true (port 2776) or -Dneo.tls=false (port 2775).");
+        System.exit(-1);
+        return false;
+    }
 
     public BlastMeNeoSMPPServer() {
         // Set timezone
@@ -92,19 +128,25 @@ public class BlastMeNeoSMPPServer {
             configuration.setDefaultSessionCountersEnabled(true);
             configuration.setJmxEnabled(true);
 
-            // Enable smpp configuration for SSL configuration
-            SslConfiguration sslConfig = getSslConfig();
-            configuration.setSslConfiguration(sslConfig);
-            configuration.setUseSsl(true);
+            SslConfiguration sslConfig = null;
+            if (IS_TLS) {
+                // Enable smpp configuration for SSL configuration
+                sslConfig = getSslConfig();
+                configuration.setSslConfiguration(sslConfig);
+                configuration.setUseSsl(true);
+            }
 
             DefaultSmppServer smppServer = new DefaultSmppServer(configuration, new NeoSmppServerHandler(), executor);
 
-            System.out.println("Starting NEO SMPP server...");
+            System.out.println("Starting NEO SMPP server (" + (IS_TLS ? "TLS" : "NON-TLS") + ") on port " + smppPort + "...");
             smppServer.start();
-//            System.out.println("NEO SMPP server is started");
-            System.out.println("NEO SMPP TLS server is started");
-            System.out.println("SSL/TLS Configuration - KeyStorePath: " + sslConfig.getKeyStorePath());
-            System.out.println("smppServer Configuration: " + smppServer.getConfiguration().getSslConfiguration().toString());
+            if (IS_TLS) {
+                System.out.println("NEO SMPP TLS server is started on port " + smppPort);
+                System.out.println("SSL/TLS Configuration - KeyStorePath: " + sslConfig.getKeyStorePath());
+                System.out.println("smppServer Configuration: " + smppServer.getConfiguration().getSslConfiguration().toString());
+            } else {
+                System.out.println("NEO SMPP server is started on port " + smppPort);
+            }
         } catch (SmppChannelException e) {
             e.printStackTrace();
             System.exit(-1);
@@ -308,6 +350,14 @@ public class BlastMeNeoSMPPServer {
             // Save to smpp bind attempt log
             smsTransactionOperationPooler.saveSMPPBindAttempt(String.valueOf(sessionId), LocalDateTime.now(), session.getConfiguration().getSystemId(),
                     session.getConfiguration().getHost(), "BINDING DESTROY", "SUCCESS - SESSION DESTROYED");
+
+            // Remove from mapSession so DLR never picks a dead session.
+            // Cloudhopper calls sessionDestroyed on every channel close (unbind, client killed, TCP reset).
+            String blastmeSessionId = session.getConfiguration().getName();
+            if (blastmeSessionId != null && mapSession.remove(blastmeSessionId, session)) {
+                LoggingPooler.doLog(logger, "INFO", "NeoSmppServerHandler", "sessionDestroyed", false, false, true, "",
+                        "Session removed from mapSession: " + blastmeSessionId + ". Remaining sessions: " + mapSession.size(), null);
+            }
 
             // make sure it's really shutdown
             session.destroy();
