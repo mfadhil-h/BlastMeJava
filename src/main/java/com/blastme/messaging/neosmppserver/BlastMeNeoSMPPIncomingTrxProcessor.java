@@ -225,7 +225,9 @@ class BlastmeNeoSMPPIncomingTrxProcessor implements Runnable {
                     "saveInitialData - " + this.sessionId, false, false, true, messageId,
                     "Successfully save Initial Data to Database.", null);
 
-            String[] multiMessageIds = this.allMessageIds.trim().split(",");
+            // allMessageIds is "" for users without multi-MID. "".split(",") returns [""] (length 1), which used to save
+            // trxdata under the key "trxdata-" and skip the per-messageId key below, so the DLR could not find its session.
+            String[] multiMessageIds = this.allMessageIds.trim().isEmpty() ? new String[0] : this.allMessageIds.trim().split(",");
             if (multiMessageIds.length > 0) {
                 for (String multiMessageId : multiMessageIds) {
                     // Submit to Redis as initial data with expiry 7 days
